@@ -3,8 +3,8 @@ plugins {
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
 }
 
 repositories {
@@ -18,8 +18,8 @@ dependencies {
     api(project(":kolmafia-core"))
     compileOnly(project(":compat"))
     implementation("com.alibaba.fastjson2:fastjson2:2.0.66")
-    "toolImplementation"("org.ow2.asm:asm:9.7")
-    "toolImplementation"("org.ow2.asm:asm-commons:9.7")
+    "toolImplementation"("org.ow2.asm:asm:9.11.1")
+    "toolImplementation"("org.ow2.asm:asm-commons:9.11.1")
 }
 
 tasks.register<JavaExec>("smoke") {

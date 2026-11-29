@@ -69,164 +69,11 @@ PATCHES = [
      '''    for (java.lang.ref.SoftReference<ScriptRuntime> ref : KoLmafiaASH.INTERPRETERS.values()) {
       ScriptRuntime i = ref.get();
       if (i != null && i.getRelayRequest() != null) {'''),
-    # Kolmob: shared passive-skill cache. Upstream keeps it in mutable statics that are rebuilt in place (reset(), then
-    # add() one skill at a time) while other threads read it without a lock, and only rebuilds when a "changed" flag is
-    # set. With the relay, script, snapshot and tick threads all recalculating bonuses, a reader can see the half-rebuilt
-    # cache (seen as Ed's spleen limit 25 -> 5 and liver 4 -> 0 after buying "Just One More Extra Spleen", so KoLmafia
-    # refused every adventure as "too spleened"), and a rebuild from a partial skill list is never repaired.
-    # Fix: build a new immutable snapshot and publish it with one volatile write; clear the flag before reading; and also
-    # rebuild whenever the character's skill ids differ from the ids the snapshot was built from.
+    # Kolmob: rebuild the passive skill bonuses on every recalculation. It costs ~30 lookups, and a missed
+    # invalidation once left Ed with no stomach, liver or spleen bonuses (so every adventure was refused).
     ('net/sourceforge/kolmafia/Modifiers.java',
-     '''  private static boolean availableSkillsChanged = false;
-''',
-     '''  private static volatile boolean availableSkillsChanged = false;
-
-  private record KolmobPassives(
-      java.util.Set<Integer> skillIds, Modifiers constant, java.util.List<Modifiers> variable) {}
-
-  private static volatile KolmobPassives kolmobPassives = null;
-  private static final java.util.concurrent.atomic.AtomicBoolean kolmobListenerRegistered =
-      new java.util.concurrent.atomic.AtomicBoolean(false);
-'''),
-    ('net/sourceforge/kolmafia/Modifiers.java',
-     '''  public void applyPassiveModifiers(final boolean debug) {
-    if (Modifiers.cachedPassiveModifiers == null) {
-      Modifiers.cachedPassiveModifiers =
-          new Modifiers(new Lookup(ModifierType.PASSIVES, "cachedPassives"));
-      PreferenceListenerRegistry.registerPreferenceListener(
-          new String[] {"(skill)", "kingLiberated", "(ronin)"},
-          () -> Modifiers.availableSkillsChanged());
-    }
-    if (KoLCharacter.getAvailableSkillIds().isEmpty()) {
-      // We probably haven't loaded the player's skills yet. Avoid populating
-      // availablePassiveSkillModifiersByVariable with two empty lists.
-      return;
-    }
-
-    synchronized (Modifiers.class) {
-      if (debug
-          || Modifiers.availableSkillsChanged
-          || Modifiers.availablePassiveSkillModifiersByVariable.isEmpty()) {
-        // Collect all passive skills currently on the character.
-        Modifiers.availablePassiveSkillModifiersByVariable.putAll(
-            KoLCharacter.getAvailableSkillIds().stream()
-                .filter(SkillDatabase::isPassive)
-                .map(skill -> ModifierDatabase.getModifiers(ModifierType.SKILL, skill))
-                .filter(Objects::nonNull)
-                .collect(
-                    Collectors.partitioningBy(
-                        modifiers -> modifiers.override(modifiers.getLookup()))));
-
-        // Recompute sum of cached constant passive skills.
-        Modifiers.cachedPassiveModifiers.reset();
-        Modifiers.availablePassiveSkillModifiersByVariable
-            .get(false)
-            .forEach(
-                mods -> {
-                  Modifiers.cachedPassiveModifiers.add(mods);
-
-                  // If we are debugging, add them directly. Also add them to the cache though
-                  if (debug) {
-                    this.add(mods);
-                  }
-                });
-        Modifiers.availableSkillsChanged = false;
-      }
-    }
-
-    // If we're debugging we've already added the modifiers while building the passive cache.
-    if (!debug) {
-      this.add(Modifiers.cachedPassiveModifiers);
-    }
-
-    // Add variable modifiers.
-    Modifiers.availablePassiveSkillModifiersByVariable.get(true).forEach(this::add);
-  }
-
-  public static void resetAvailablePassiveSkills() {
-    availablePassiveSkillModifiersByVariable.clear();
-  }
-''',
-     '''  public void applyPassiveModifiers(final boolean debug) {
-    if (Modifiers.kolmobListenerRegistered.compareAndSet(false, true)) {
-      PreferenceListenerRegistry.registerPreferenceListener(
-          new String[] {"(skill)", "kingLiberated", "(ronin)"},
-          () -> Modifiers.availableSkillsChanged());
-    }
-    final java.util.Set<Integer> skillIds = snapshotSkillIds();
-    if (skillIds.isEmpty()) {
-      // We probably haven't loaded the player's skills yet.
-      return;
-    }
-
-    KolmobPassives current = Modifiers.kolmobPassives;
-    if (debug
-        || current == null
-        || Modifiers.availableSkillsChanged
-        || !skillIds.equals(current.skillIds())) {
-      synchronized (Modifiers.class) {
-        current = Modifiers.kolmobPassives;
-        // Clear the flag before reading anything, so a change that lands while we build re-sets it.
-        final boolean flagged = Modifiers.availableSkillsChanged;
-        Modifiers.availableSkillsChanged = false;
-        final boolean mismatch = current != null && !skillIds.equals(current.skillIds());
-        if (debug || current == null || flagged || mismatch) {
-          if (mismatch && !flagged && !debug) {
-            RequestLogger.updateDebugLog(
-                "Kolmob: passive skill bonuses were out of date ("
-                    + current.skillIds().size()
-                    + " cached vs "
-                    + skillIds.size()
-                    + " current skills); rebuilt.");
-          }
-          // Build a brand new snapshot and publish it in one step. Published snapshots are never
-          // changed afterwards, so other threads can read them without locking.
-          final Modifiers constant = new Modifiers(new Lookup(ModifierType.PASSIVES, "cachedPassives"));
-          final java.util.List<Modifiers> variable = new java.util.ArrayList<>();
-          for (int skillId : skillIds) {
-            if (!SkillDatabase.isPassive(skillId)) continue;
-            Modifiers mods = ModifierDatabase.getModifiers(ModifierType.SKILL, skillId);
-            if (mods == null) continue;
-            if (mods.override(mods.getLookup())) {
-              variable.add(mods);
-            } else {
-              constant.add(mods);
-              // If we are debugging, add them directly. Also add them to the cache though
-              if (debug) {
-                this.add(mods);
-              }
-            }
-          }
-          current = new KolmobPassives(skillIds, constant, java.util.List.copyOf(variable));
-          Modifiers.kolmobPassives = current;
-        }
-      }
-    }
-
-    // If we're debugging we've already added the modifiers while building the passive cache.
-    if (!debug) {
-      this.add(current.constant());
-    }
-
-    // Add variable modifiers.
-    current.variable().forEach(this::add);
-  }
-
-  private static java.util.Set<Integer> snapshotSkillIds() {
-    return new java.util.HashSet<>(KoLCharacter.getAvailableSkillIds());
-  }
-
-  public static void resetAvailablePassiveSkills() {
-    Modifiers.kolmobPassives = null;
-  }
-'''),
-    ('net/sourceforge/kolmafia/Modifiers.java',
-     '    KolmobPassives current = Modifiers.kolmobPassives;\n    if (debug\n        || current == null\n        || Modifiers.availableSkillsChanged\n        || !skillIds.equals(current.skillIds())) {\n      synchronized (Modifiers.class) {\n        current = Modifiers.kolmobPassives;\n        // Clear the flag before reading anything, so a change that lands while we build re-sets it.\n        final boolean flagged = Modifiers.availableSkillsChanged;\n        Modifiers.availableSkillsChanged = false;\n        final boolean mismatch = current != null && !skillIds.equals(current.skillIds());\n        if (debug || current == null || flagged || mismatch) {\n',
-     '    KolmobPassives current = Modifiers.kolmobPassives;\n    // Kolmob: the passive bonuses are rebuilt on every recalculation. A cached copy saved only ~30\n    // lookups and any missed invalidation left Ed with no stomach, liver or spleen bonuses.\n    {\n      synchronized (Modifiers.class) {\n        current = Modifiers.kolmobPassives;\n        // Clear the flag before reading anything, so a change that lands while we build re-sets it.\n        final boolean flagged = Modifiers.availableSkillsChanged;\n        Modifiers.availableSkillsChanged = false;\n        final boolean mismatch = current != null && !skillIds.equals(current.skillIds());\n        if (true) {\n'),
-    # Kolmob: the skill set is written by whichever thread parses a response and read by others; make it concurrent.
-    ('net/sourceforge/kolmafia/KoLConstants.java',
-     '''Set<Integer> availableSkillsSet = new HashSet<>();''',
-     '''Set<Integer> availableSkillsSet = java.util.concurrent.ConcurrentHashMap.newKeySet();'''),
+     '''      if (debug || Modifiers.availableSkillsChanged || passives == null) {''',
+     '''      if (true) { // Kolmob: always rebuild'''),
     # Kolmob: only one thread at a time may compute and store the current bonuses, so an older computation can't
     # overwrite a newer one.
     ('net/sourceforge/kolmafia/KoLCharacter.java',
@@ -277,134 +124,27 @@ PATCHES = [
     }
 
     // Hide memento items from your familiars'''),
-    # Kolmob: re-login after KoL times the session out. Upstream assumes one request thread; with the script, Game tab and
-    # chat threads all hitting the expired session, each logs in again and overlapping logins can leave requests holding a stale session
-    # (seen as "Too many server redirects ... login.php?invalid=1" and scripts aborting). One thread logs in, the others
-    # wait and then retry their request on the new session.
+    # Kolmob: the pause button must not hold up the login that renews a timed-out session.
     ('net/sourceforge/kolmafia/request/LoginRequest.java',
-     '''  public static final boolean executeTimeInRequest(
-      final String requestLocation, final String redirectLocation) {
-    if (LoginRequest.lastRequest == null || LoginRequest.isTimingIn) {
-      return false;
-    }
-
-    // If it's been less than 30 seconds since the last login
-    // attempt, we could be responding to the flurry of login.php
-    // redirects KoL gives us when the Relay Browser tries to open
-    // game.php, topmenu.php, chatlaunch.php, etc.
-
-    if (System.currentTimeMillis() - 30000 < LoginRequest.lastLoginAttempt) {
-      return LoginRequest.completedLogin;
-    }
-
-    if (LoginRequest.isInstanceRunning()) {
-      StaticEntity.printStackTrace(requestLocation + " => " + redirectLocation);
-      KoLmafia.quit();
-    }
-
-    return LoginRequest.retimein();
-  }
-
-  public static final boolean retimein() {
-    if (LoginRequest.lastRequest == null) {
-      return false;
-    }
-
-    LoginRequest.isTimingIn = true;
-    RequestThread.postRequest(LoginRequest.lastRequest);
-    LoginRequest.isTimingIn = false;
-
-    return LoginRequest.completedLogin;
-  }
-''',
-     '''  private static final Object KOLMOB_TIMEIN_LOCK = new Object();
-  private static volatile long kolmobLoginDoneAt = 0;
-
-  /** True while a thread is logging in again after KoL timed the session out. */
+     '''  public static final boolean isInstanceRunning() {''',
+     '''  /** Kolmob: true while this thread is logging in again after KoL timed the session out. */
   public static boolean kolmobTimingIn() {
-    return Thread.holdsLock(KOLMOB_TIMEIN_LOCK) || LoginRequest.isTimingIn;
+    return Thread.holdsLock(LoginRequest.TIME_IN_LOCK) || LoginRequest.isTimingIn;
   }
 
-  public static final boolean executeTimeInRequest(
-      final String requestLocation, final String redirectLocation) {
-    if (LoginRequest.lastRequest == null || Thread.holdsLock(KOLMOB_TIMEIN_LOCK)) {
-      return false;
-    }
-
-    // Kolmob: several threads (script, Game tab, chat) can hit the expired session at once. Only one
-    // logs in again; the rest wait here, then retry on the new session instead of logging in again
-    // (two overlapping logins can leave requests holding a stale session).
-    synchronized (KOLMOB_TIMEIN_LOCK) {
-      if (LoginRequest.completedLogin
-          && System.currentTimeMillis() - 30000 < LoginRequest.kolmobLoginDoneAt) {
-        return true;
-      }
-
-      // If it's been less than 30 seconds since the last login
-      // attempt, we could be responding to the flurry of login.php
-      // redirects KoL gives us when the Relay Browser tries to open
-      // game.php, topmenu.php, chatlaunch.php, etc.
-
-      if (System.currentTimeMillis() - 30000 < LoginRequest.lastLoginAttempt) {
-        return LoginRequest.completedLogin;
-      }
-
-      if (LoginRequest.isInstanceRunning()) {
-        StaticEntity.printStackTrace(requestLocation + " => " + redirectLocation);
-        KoLmafia.quit();
-      }
-
-      return LoginRequest.retimein();
-    }
-  }
-
-  public static final boolean retimein() {
-    if (LoginRequest.lastRequest == null) {
-      return false;
-    }
-
-    synchronized (KOLMOB_TIMEIN_LOCK) {
-      LoginRequest.isTimingIn = true;
-      try {
-        RequestThread.postRequest(LoginRequest.lastRequest);
-      } finally {
-        LoginRequest.isTimingIn = false;
-      }
-
-      return LoginRequest.completedLogin;
-    }
-  }
-'''),
-    ('net/sourceforge/kolmafia/request/LoginRequest.java',
-     '''    LoginRequest.completedLogin = true;
-    NamedListenerRegistry.fireChange("(login)");''',
-     '''    LoginRequest.completedLogin = true;
-    LoginRequest.kolmobLoginDoneAt = System.currentTimeMillis();
-    NamedListenerRegistry.fireChange("(login)");'''),
-    ('net/sourceforge/kolmafia/request/LoginRequest.java',
-     '''  private static boolean completedLogin = false;
-''',
-     '''  private static volatile boolean completedLogin = false;
-'''),
+  public static final boolean isInstanceRunning() {'''),
     # Kolmob: the character's bonuses (stomach/liver/spleen limits, etc.) are only recomputed when something calls
     # recalculateAdjustments(). KolmobCharacterGuard (our own file) keeps track of that: it recomputes stale bonuses
-    # when a script reads them, recalculates when a limit mode ends, and, for Ed, re-reads the character sheet after
+    # when a script reads them, notes when a limit mode ends and, for Ed, re-reads the character sheet after
     # each Underworld trip and logs anything that recalculates inside the Underworld. These patches only call into it.
     ('net/sourceforge/kolmafia/KoLCharacter.java',
-     '''    KoLCharacter.limitMode = limitmode;
-
-    if (resetAfter) {
-      KoLmafia.resetAfterLimitmode();
-    }''',
-     '''    final LimitMode kolmobPreviousMode = KoLCharacter.limitMode;
+     '''    LimitMode previous = KoLCharacter.limitMode;
     KoLCharacter.limitMode = limitmode;
-    KolmobCharacterGuard.modeChanged(kolmobPreviousMode, limitmode);
-
-    if (resetAfter) {
-      KoLmafia.resetAfterLimitmode();
-    } else if (kolmobPreviousMode != limitmode) {
-      KoLCharacter.recalculateAdjustments();
-    }'''),
+''',
+     '''    LimitMode previous = KoLCharacter.limitMode;
+    KoLCharacter.limitMode = limitmode;
+    KolmobCharacterGuard.modeChanged(previous, limitmode);
+'''),
     ('net/sourceforge/kolmafia/KoLCharacter.java',
      '''  public static final double currentNumericModifier(final Modifier modifier) {
     return KoLCharacter.currentModifiers.getNumeric(modifier);

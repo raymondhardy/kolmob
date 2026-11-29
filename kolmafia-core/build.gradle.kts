@@ -3,8 +3,8 @@ plugins {
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
 }
 
 repositories {
@@ -15,13 +15,13 @@ dependencies {
     api(project(":compat"))
 
     implementation("net.sourceforge.htmlcleaner:htmlcleaner:2.29")
-    implementation("org.jsoup:jsoup:1.23.2")
+    implementation("org.jsoup:jsoup:1.24.1")
     implementation("com.alibaba.fastjson2:fastjson2:2.0.66")
     implementation("org.mozilla:rhino:1.9.2")
     implementation("org.slf4j:slf4j-api:2.0.20")
     implementation("org.slf4j:slf4j-nop:2.0.20")
     implementation("org.fusesource.jansi:jansi:2.4.3")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0") // SVN-over-WebDAV export (PROPFIND) on Android
+    implementation("com.squareup.okhttp3:okhttp:5.5.1") // SVN-over-WebDAV export (PROPFIND) on Android
 }
 
 tasks.withType<JavaCompile> {

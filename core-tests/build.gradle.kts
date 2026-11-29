@@ -3,8 +3,8 @@ plugins {
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
 }
 
 repositories {
@@ -17,20 +17,20 @@ dependencies {
     testImplementation(project(":kolmafia-core"))
     testImplementation(project(":engine"))
     testImplementation("net.sourceforge.htmlcleaner:htmlcleaner:2.29")
-    testImplementation("org.jsoup:jsoup:1.23.2")
+    testImplementation("org.jsoup:jsoup:1.24.1")
     testImplementation("com.alibaba.fastjson2:fastjson2:2.0.66")
     testImplementation("org.mozilla:rhino:1.9.2")
     testImplementation("org.slf4j:slf4j-api:2.0.20")
     testImplementation("org.slf4j:slf4j-nop:2.0.20")
     testImplementation("org.fusesource.jansi:jansi:2.4.3")
-    testImplementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("com.squareup.okhttp3:okhttp:5.5.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter:6.1.3")
     testImplementation("org.hamcrest:hamcrest:3.0")
     testImplementation("com.spotify:hamcrest-optional:1.3.2")
     testImplementation("org.junit.jupiter:junit-jupiter-api:6.1.3")
     testImplementation("org.junit.jupiter:junit-jupiter-params:6.1.3")
-    testImplementation("org.mockito:mockito-core:5.20.0")
+    testImplementation("org.mockito:mockito-core:5.25.0")
     testImplementation("org.junit-pioneer:junit-pioneer:2.3.0")
 }
 

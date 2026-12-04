@@ -30,45 +30,6 @@ PATCHES = [
     ('net/sourceforge/kolmafia/KoLmafiaCLI.java',
      '  public void listenForCommands() {',
      '  /** Kolmob: lets scripts that ask a question read the answer from System.in (the app feeds it). */\n  public void startInputRetriever() {\n    if (!this.retriever.isAlive()) {\n      this.retriever.setDaemon(true);\n      this.retriever.start();\n    }\n  }\n\n  /**\n   * Kolmob: hands a waiting script its answer as is. Typed lines go through the reader, which turns an empty\n   * line into "no input yet", so a script could never be given an empty answer that way.\n   */\n  public void queueAnswer(final String line) {\n    synchronized (this.queuedLines) {\n      this.queuedLines.addLast(line);\n    }\n  }\n\n  public void listenForCommands() {'),
-    # Memory: KoLmafia caches one fully parsed interpreter per script file. Autoscend's pre/post-adventure, choice and
-    # combat scripts each import all of autoscend (~140 MB parsed each), which exhausts the phone's 512 MB heap after a few
-    # dozen turns. Hold the cache through soft references so the runtime drops cached parses before running out of memory
-    # (a dropped script is simply parsed again the next time it runs).
-    ('net/sourceforge/kolmafia/KoLmafiaASH.java',
-     '''  private static final HashMap<File, ScriptRuntime> INTERPRETERS = new HashMap<>();''',
-     '''  private static final HashMap<File, java.lang.ref.SoftReference<ScriptRuntime>> INTERPRETERS =
-      new HashMap<>();'''),
-    ('net/sourceforge/kolmafia/KoLmafiaASH.java',
-     '''    boolean createInterpreter = !KoLmafiaASH.TIMESTAMPS.containsKey(toExecute);
-''',
-     '''    boolean createInterpreter = !KoLmafiaASH.TIMESTAMPS.containsKey(toExecute);
-    ScriptRuntime cached = null;
-'''),
-    ('net/sourceforge/kolmafia/KoLmafiaASH.java',
-     '''      ScriptRuntime interpreter = KoLmafiaASH.INTERPRETERS.get(toExecute);
-      if (interpreter instanceof AshRuntime) {''',
-     '''      java.lang.ref.SoftReference<ScriptRuntime> ref = KoLmafiaASH.INTERPRETERS.get(toExecute);
-      cached = ref == null ? null : ref.get();
-      ScriptRuntime interpreter = cached;
-      if (interpreter == null) {
-        createInterpreter = true;
-      } else if (interpreter instanceof AshRuntime) {'''),
-    ('net/sourceforge/kolmafia/KoLmafiaASH.java',
-     '''      KoLmafiaASH.INTERPRETERS.put(toExecute, interpreter);
-    }
-
-    return KoLmafiaASH.INTERPRETERS.get(toExecute);''',
-     '''      KoLmafiaASH.INTERPRETERS.put(toExecute, new java.lang.ref.SoftReference<>(interpreter));
-      return interpreter;
-    }
-
-    return cached;'''),
-    ('net/sourceforge/kolmafia/KoLmafiaASH.java',
-     '''    for (ScriptRuntime i : KoLmafiaASH.INTERPRETERS.values()) {
-      if (i.getRelayRequest() != null) {''',
-     '''    for (java.lang.ref.SoftReference<ScriptRuntime> ref : KoLmafiaASH.INTERPRETERS.values()) {
-      ScriptRuntime i = ref.get();
-      if (i != null && i.getRelayRequest() != null) {'''),
     # Kolmob: rebuild the passive skill bonuses on every recalculation. It costs ~30 lookups, and a missed
     # invalidation once left Ed with no stomach, liver or spleen bonuses (so every adventure was refused).
     ('net/sourceforge/kolmafia/Modifiers.java',
@@ -190,12 +151,12 @@ PATCHES = [
     # Kolmob: the diet planner asks what an item would give with or without Ode to Booze and milk of magnesium, before
     # they are cast or used. Upstream only answers for the current effects, so add an overload that takes them.
     ('net/sourceforge/kolmafia/persistence/ConsumablesDatabase.java',
-     '''  public static double getAverageAdventures(Consumable consumable) {
+     '''  public static double getAverageAdventures(Consumable consumable, boolean perUnit) {
     if (consumable == null) {''',
-     '''  public static double getAverageAdventures(Consumable consumable) {
+     '''  public static double getAverageAdventures(Consumable consumable, boolean perUnit) {
     return getAverageAdventures(
         consumable,
-        Preferences.getBoolean("showGainsPerUnit"),
+        perUnit,
         KoLConstants.activeEffects.contains(ConsumablesDatabase.ODE),
         Preferences.getBoolean("milkOfMagnesiumActive"));
   }
@@ -204,11 +165,6 @@ PATCHES = [
   public static double getAverageAdventures(
       Consumable consumable, boolean perUnit, boolean odeEffect, boolean milk) {
     if (consumable == null) {'''),
-    ('net/sourceforge/kolmafia/persistence/ConsumablesDatabase.java',
-     '''    boolean perUnit = Preferences.getBoolean("showGainsPerUnit");
-    Double range = null;''',
-     '''    // Kolmob: perUnit, odeEffect and milk are parameters
-    Double range = null;'''),
     ('net/sourceforge/kolmafia/persistence/ConsumablesDatabase.java',
      '''      boolean milk = Preferences.getBoolean("milkOfMagnesiumActive");
       boolean lunch =''',

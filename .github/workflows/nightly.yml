@@ -1,0 +1,99 @@
+name: nightly
+
+# Builds Kolmob against the latest KoLmafia main and publishes it as the rolling "nightly" pre-release.
+# Tagged releases (build.yml) stay the stable builds.
+on:
+  schedule:
+    - cron: "0 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Fetch KoLmafia main
+        id: upstream
+        run: |
+          git clone --filter=blob:none https://github.com/kolmafia/kolmafia.git "$RUNNER_TEMP/kolmafia"
+          UP=$(git -C "$RUNNER_TEMP/kolmafia" rev-parse HEAD)
+          echo "sha=$UP" >> "$GITHUB_OUTPUT"
+          # Nothing new on either side since the last nightly: keep it.
+          body=$(gh release view nightly --json body -q .body 2>/dev/null || true)
+          if [ "${{ github.event_name }}" = schedule ] && grep -q "$UP" <<<"$body" && grep -q "$GITHUB_SHA" <<<"$body"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "The nightly already has KoLmafia $UP and Kolmob $GITHUB_SHA."
+          fi
+
+      - name: Version
+        if: steps.upstream.outputs.skip != 'true'
+        run: |
+          last=$(git tag -l 'v*' --sort=-v:refname | head -n 1)
+          IFS=. read -r a b c <<<"${last#v}"
+          next="$a.$b.$((c + 1))"
+          echo "KOLMOB_VERSION=$next" >> "$GITHUB_ENV"
+          echo "KOLMOB_VERSION_NAME=$next-nightly.$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v6
+        if: steps.upstream.outputs.skip != 'true'
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: gradle/actions/setup-gradle@v6
+        if: steps.upstream.outputs.skip != 'true'
+
+      - name: Sync KoLmafia
+        if: steps.upstream.outputs.skip != 'true'
+        run: tools/sync-upstream.sh "$RUNNER_TEMP/kolmafia"
+
+      - name: Kolmob core tests
+        if: steps.upstream.outputs.skip != 'true'
+        run: ./gradlew -PcoreTests :core-tests:test --stacktrace
+
+      # Signed with the release key, so a nightly installs over a release and the next release over the nightly.
+      - name: Release signing config
+        if: steps.upstream.outputs.skip != 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "Nightlies need the signing secrets."; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > keystore.properties
+
+      - name: Release APK
+        if: steps.upstream.outputs.skip != 'true'
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Publish nightly
+        if: steps.upstream.outputs.skip != 'true'
+        run: |
+          apk="kolmob-$KOLMOB_VERSION_NAME.apk"
+          cp "$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)" "$apk"
+          UP=${{ steps.upstream.outputs.sha }}
+          notes="Untested nightly build. Built from KoLmafia main [${UP:0:10}](https://github.com/kolmafia/kolmafia/commit/$UP) and Kolmob $GITHUB_SHA.
+          For the stable build, use the latest vX.Y.Z release."
+          gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
+          gh release create nightly --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "Kolmob nightly $KOLMOB_VERSION_NAME" --notes "$notes" "$apk"

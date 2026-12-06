@@ -16,8 +16,10 @@ android {
         targetSdk = 34
         // The release tag (vX.Y.Z, set by CI as GITHUB_REF_NAME) is the version: shown in the app and used for the version code,
         // so each release is a real update. Local and untagged builds are "dev".
-        val tagVersion = System.getenv("GITHUB_REF_NAME")?.removePrefix("v")?.takeIf { Regex("""\d+\.\d+\.\d+""").matches(it) }
-        versionName = tagVersion ?: "dev"
+        // Nightlies set KOLMOB_VERSION to the next release, so the next release (same version code) installs over them.
+        val tagVersion = (System.getenv("KOLMOB_VERSION") ?: System.getenv("GITHUB_REF_NAME"))
+            ?.removePrefix("v")?.takeIf { Regex("""\d+\.\d+\.\d+""").matches(it) }
+        versionName = System.getenv("KOLMOB_VERSION_NAME") ?: tagVersion ?: "dev"
         versionCode = tagVersion?.split(".")?.map { it.toInt() }?.let { (a, b, c) -> a * 1_000_000 + b * 1_000 + c } ?: 1
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

@@ -11,6 +11,7 @@ import net.sourceforge.kolmafia.objectpool.Concoction;
 import net.sourceforge.kolmafia.objectpool.ConcoctionPool;
 import net.sourceforge.kolmafia.objectpool.ItemPool;
 import net.sourceforge.kolmafia.persistence.ConcoctionDatabase;
+import net.sourceforge.kolmafia.KoLConstants.CraftingType;
 import net.sourceforge.kolmafia.persistence.ItemDatabase;
 import net.sourceforge.kolmafia.persistence.MallPriceDatabase;
 import net.sourceforge.kolmafia.persistence.NPCStoreDatabase;
@@ -230,13 +231,33 @@ public final class KolDiet {
       return null;
     }
     // KoLmafia's own numbers: it knows which drinks Ode boosts and which foods milk boosts. Milk is planned on its own below.
-    c.adv = ConsumablesDatabase.getAverageAdventures(k, false, odeActive, false);
+    c.adv = averageAdventures(k, odeActive, false);
     if (c.adv <= 0) return null; // stat-only items are not planned here
-    if (c.organ == Organ.BOOZE && !odeActive) c.odeBonus = ConsumablesDatabase.getAverageAdventures(k, false, true, false) - c.adv;
-    if (c.organ == Organ.BOOZE)
-      c.odeHelps = ConsumablesDatabase.getAverageAdventures(k, false, true, false) > ConsumablesDatabase.getAverageAdventures(k, false, false, false);
-    if (c.organ == Organ.FOOD) c.milkBonus = ConsumablesDatabase.getAverageAdventures(k, false, false, true) - c.adv;
+    if (c.organ == Organ.BOOZE && !odeActive) c.odeBonus = averageAdventures(k, true, false) - c.adv;
+    if (c.organ == Organ.BOOZE) c.odeHelps = averageAdventures(k, true, false) > averageAdventures(k, false, false);
+    if (c.organ == Organ.FOOD) c.milkBonus = averageAdventures(k, false, true) - c.adv;
     return c;
+  }
+
+  /**
+   * Average adventures (whole item) as if Ode to Booze and milk of magnesium were or were not active. KoLmafia only
+   * answers for the current effects, so take its number and move Ode and milk in or out by its own rules: Ode adds
+   * the drink's inebriety to booze that gives adventures, milk adds 5 to food; neither helps sushi or stillsuit.
+   */
+  static double averageAdventures(Consumable k, boolean ode, boolean milk) {
+    double now = ConsumablesDatabase.getAverageAdventures(k, false);
+    if (k == null) return now;
+    CraftingType method = ConcoctionDatabase.getMixingMethod(k.getConcoction());
+    if (method == CraftingType.SUSHI || method == CraftingType.STILLSUIT) return now;
+    if (k.getRawFullness() != null) {
+      boolean milkNow = Preferences.getBoolean("milkOfMagnesiumActive");
+      return now + ((milk ? 5 : 0) - (milkNow ? 5 : 0));
+    }
+    if (k.getRawInebriety() == null) return now;
+    int odeAdds = KoLCharacter.applyInebrietyModifiers(k);
+    // Ode is only added to drinks that give adventures without it
+    double plain = KoLConstants.activeEffects.contains(ConsumablesDatabase.ODE) && now >= odeAdds ? now - odeAdds : now;
+    return ode && plain > 0 ? plain + odeAdds : plain;
   }
 
   /**

@@ -19,17 +19,8 @@ public final class KolEngine {
   private KolEngine() {}
 
   /** Starts the engine once. {@code root} becomes KoLmafia's data root (settings, scripts, data). */
-  private static final java.util.ArrayDeque<String> recentOutput = new java.util.ArrayDeque<>();
-
   public static synchronized void start(File root, Consumer<String> sink) {
-    output =
-        line -> {
-          synchronized (recentOutput) {
-            recentOutput.addLast(line);
-            while (recentOutput.size() > 8) recentOutput.removeFirst();
-          }
-          sink.accept(line);
-        };
+    output = sink;
     if (started) return;
     // Before any KoLmafia class loads: KoLmafiaCLI.DEFAULT_SHELL captures System.in when it initializes.
     System.setIn(KolStdin.INSTANCE);
@@ -796,37 +787,57 @@ public final class KolEngine {
   public static void abort() {
     KolPause.setPaused(false);
     RequestThread.declareWorldPeace();
-    KolStdin.INSTANCE.feed(" "); // also releases a script that is waiting for an answer (a blank line would be ignored)
+    // also releases a script that is waiting for an answer
+    var prompt = net.sourceforge.kolmafia.session.UserPrompt.current();
+    if (prompt != null) net.sourceforge.kolmafia.session.UserPrompt.answer(prompt.id, null);
   }
 
   /**
-   * Called (on the engine thread) when a script waits for an answer (user_confirm, user_prompt, ...). The text
-   * is the kind (confirm|alert|input) on the first line, then the last few lines the script printed (the question).
-   * Answer with {@link #answerPrompt}.
+   * A question KoLmafia is waiting on (user_confirm, user_prompt, a missing script parameter, "Are you sure you want to
+   * overdrink?", ...). kind is alert, confirm, text, select or multiple; options are the choices of select and multiple.
    */
-  public static void setPromptListener(java.util.function.Consumer<String> listener) {
-    KoLmafiaCLI.DEFAULT_SHELL.startInputRetriever();
-    KoLmafiaCLI.promptHook =
-        message -> {
-          // What kind of question is it? The caller tells us: confirm() = yes/no, alert() = just OK, else text.
-          String kind = "input";
-          for (StackTraceElement f : new Throwable().getStackTrace()) {
-            String m = f.getMethodName();
-            if (m.equals("confirm")) { kind = "confirm"; break; }
-            if (m.equals("alert")) { kind = "alert"; break; }
-            if (m.equals("input")) { kind = "input"; break; }
-          }
-          StringBuilder sb = new StringBuilder(kind).append('\n');
-          synchronized (recentOutput) {
-            for (String l : recentOutput) sb.append(l).append('\n');
-          }
-          listener.accept(sb.toString().trim());
-        };
+  public static final class Prompt {
+    public final long id;
+    public final String kind;
+    public final String message;
+    public final java.util.List<String> options;
+    public final String initial;
+    private final net.sourceforge.kolmafia.session.UserPrompt<?> source;
+
+    Prompt(net.sourceforge.kolmafia.session.UserPrompt<?> p) {
+      this.source = p;
+      this.id = p.id;
+      this.kind = p.request.kind();
+      this.message = p.request.message() == null ? "" : p.request.message();
+      this.options = p.request.options();
+      this.initial =
+          p.request instanceof net.sourceforge.kolmafia.session.UserPrompt.Select<?> s
+                  && s.initialChoice() != null
+              ? String.valueOf(s.initialChoice())
+              : p.request.initial();
+    }
+
+    /** Runs once the question is answered, from here, a timeout, the relay browser or Stop. */
+    public void whenClosed(Runnable action) {
+      this.source.onAnswer(action);
+    }
+
+    public boolean isClosed() {
+      return this.source.isDone();
+    }
   }
 
-  /** Answers a waiting prompt: "y"/"n" for confirmations, text for questions, "" for no answer. */
-  public static void answerPrompt(String line) {
-    KoLmafiaCLI.DEFAULT_SHELL.queueAnswer(line);
+  /** Called (on the thread that asks) when KoLmafia waits for an answer. Answer with {@link #answerPrompt}. */
+  public static void setPromptListener(java.util.function.Consumer<Prompt> listener) {
+    KolmobUserInterface.INSTANCE.setPromptListener(p -> listener.accept(new Prompt(p)));
+  }
+
+  /**
+   * Answers a question: "true"/"false" for confirm, the text for text, the option's index for select, comma-separated
+   * indexes for multiple, anything for alert. null means no answer (No, nothing chosen).
+   */
+  public static boolean answerPrompt(long id, String answer) {
+    return net.sourceforge.kolmafia.session.UserPrompt.answer(id, answer);
   }
 
   /** Closet, storage, display case items and meat as JSON. */

@@ -38,15 +38,16 @@ object KolEngineHost {
     @Volatile
     var pendingWeb: String? = null
 
-    /** A script is waiting for an answer (user_confirm etc.): the text is the question. Answer with [answerPrompt]. */
-    val prompts = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** KoLmafia is waiting for an answer (user_confirm, user_prompt, ...). Answer with [answerPrompt]. */
+    val prompts = MutableSharedFlow<KolEngine.Prompt>(extraBufferCapacity = 4)
 
     /** Set when a script was started with its arguments left blank: its missing-parameter prompts are answered with empty/0/false. */
     @Volatile
     var blankParams = false
 
-    fun answerPrompt(line: String) {
-        try { KolEngine.answerPrompt(line) } catch (t: Throwable) { lines.tryEmit("PROMPT ERROR: $t") }
+    /** See [KolEngine.answerPrompt] for what [answer] means for each kind of question. */
+    fun answerPrompt(prompt: KolEngine.Prompt, answer: String?) {
+        try { KolEngine.answerPrompt(prompt.id, answer) } catch (t: Throwable) { lines.tryEmit("PROMPT ERROR: $t") }
     }
 
     /** Only lines printed from now on (the plain [lines] flow first replays the last 1000). */
@@ -154,8 +155,7 @@ object KolEngineHost {
                 }
                 ready = true
                 watched("warmup") { KolEngine.warmUp() }
-                // after warm-up: touching KoLmafiaCLI earlier makes its class initializer run before KoLmafia's and wedges the start
-                KolEngine.setPromptListener { text -> prompts.tryEmit(text) }
+                KolEngine.setPromptListener { p -> prompts.tryEmit(p) }
                 readyState.value = true
                 lines.tryEmit("${buildLine()} - KoLmafia core ready (data root: ${root.absolutePath})")
             } catch (t: Throwable) {

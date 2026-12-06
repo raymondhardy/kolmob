@@ -126,51 +126,60 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private var promptDialog: androidx.appcompat.app.AlertDialog? = null
-
-    /** A running script asked something (user_confirm / user_prompt / ...): there is no keyboard to type at, so ask here. */
-    private fun showScriptPrompt(text: String) {
-        if (promptDialog?.isShowing == true) return
+    /** KoLmafia asked something (user_confirm, user_prompt, a missing script parameter, ...): ask here. */
+    private fun showScriptPrompt(p: net.sourceforge.kolmafia.KolEngine.Prompt) {
+        if (p.isClosed) return
         // blank arguments mean "no arguments": answer KoLmafia's missing-parameter question without asking
         if (KolEngineHost.blankParams) {
-            Regex("Please input a value for (\\w+) (\\w+)").find(text)?.let { m ->
-                KolEngineHost.answerPrompt(when (m.groupValues[1]) { "int", "float" -> "0"; "boolean" -> "false"; else -> "" })
+            Regex("Please input a value for (\\w+) (\\w+)").find(p.message)?.let { m ->
+                val type = m.groupValues[1]
+                val answer = when {
+                    p.kind == "select" -> p.options.indexOf("false").takeIf { type == "boolean" && it >= 0 }?.toString()
+                    type == "int" || type == "float" -> "0"
+                    else -> ""
+                }
+                KolEngineHost.answerPrompt(p, answer)
                 return
             }
         }
-        val all = text.lines()
-        val kind = all.firstOrNull() ?: "input"
-        // the question is the last lines the script printed (minus KoLmafia's own hint lines)
-        val shown = all.drop(1)
-            .filter { it.isNotBlank() && !it.startsWith("Preference ") && !it.contains(" => ") && !it.startsWith("(Y/N") && !it.startsWith("(type your") && !it.startsWith("(leave blank") && !it.startsWith("Press enter") && !it.startsWith("Returned:") }
-            .takeLast(3).joinToString("\n")
         val dp = resources.displayMetrics.density
-        val b = com.example.kolmafiaandroid.ui.ScrollSafeDialogBuilder(this).setTitle("A script is asking").setMessage(shown).setCancelable(false)
-        when (kind) {
-            "confirm" -> b.setPositiveButton("Yes") { _, _ -> KolEngineHost.answerPrompt("y") }
-                .setNegativeButton("No") { _, _ -> KolEngineHost.answerPrompt("n") }
-            "alert" -> b.setPositiveButton("OK") { _, _ -> KolEngineHost.answerPrompt("") }
+        val b = com.example.kolmafiaandroid.ui.ScrollSafeDialogBuilder(this).setTitle("A script is asking").setCancelable(false)
+        when (p.kind) {
+            "confirm" -> b.setMessage(p.message)
+                .setPositiveButton("Yes") { _, _ -> KolEngineHost.answerPrompt(p, "true") }
+                .setNegativeButton("No") { _, _ -> KolEngineHost.answerPrompt(p, "false") }
+            "alert" -> b.setMessage(p.message).setPositiveButton("OK") { _, _ -> KolEngineHost.answerPrompt(p, "") }
+            "select" -> {
+                var chosen = p.options.indexOf(p.initial)
+                // a list dialog has no room for a message, so the question goes in the title
+                b.setTitle(p.message.ifBlank { "A script is asking" })
+                    .setSingleChoiceItems(p.options.toTypedArray(), chosen) { _, i -> chosen = i }
+                    .setPositiveButton("OK") { _, _ -> KolEngineHost.answerPrompt(p, chosen.takeIf { it >= 0 }?.toString()) }
+                    .setNegativeButton("Skip") { _, _ -> KolEngineHost.answerPrompt(p, null) }
+            }
+            "multiple" -> {
+                val checked = BooleanArray(p.options.size)
+                b.setTitle(p.message.ifBlank { "A script is asking" })
+                    .setMultiChoiceItems(p.options.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+                    .setPositiveButton("OK") { _, _ ->
+                        KolEngineHost.answerPrompt(p, checked.indices.filter { checked[it] }.joinToString(","))
+                    }
+                    .setNegativeButton("Skip") { _, _ -> KolEngineHost.answerPrompt(p, "") }
+            }
             else -> {
-                val input = EditText(this).apply { setPadding((24 * dp).toInt(), (12 * dp).toInt(), (24 * dp).toInt(), (8 * dp).toInt()) }
-                b.setView(input)
-                    .setPositiveButton("Send") { _, _ -> KolEngineHost.answerPrompt(input.text.toString()) }
-                    .setNegativeButton("Skip") { _, _ -> KolEngineHost.answerPrompt("") }
+                val input = EditText(this).apply {
+                    setPadding((24 * dp).toInt(), (12 * dp).toInt(), (24 * dp).toInt(), (8 * dp).toInt())
+                    p.initial?.let { setText(it) }
+                }
+                b.setMessage(p.message).setView(input)
+                    .setPositiveButton("Send") { _, _ -> KolEngineHost.answerPrompt(p, input.text.toString()) }
+                    .setNegativeButton("Skip") { _, _ -> KolEngineHost.answerPrompt(p, p.initial ?: "") }
             }
         }
-        promptDialog = b.show()
-        promptDialog?.let { com.example.kolmafiaandroid.ui.OpenDialogs.untrack(it) } // KoLmafia waits on the answer
-        // scripts that say "will default to 'No' in 15 seconds" (user_confirm with a timeout): honour it
-        Regex("(?i)default(?:s)? to '?([A-Za-z]+)'? in (\\d+) seconds").find(text)?.let { m ->
-            val secs = m.groupValues[2].toLongOrNull() ?: return@let
-            val dflt = m.groupValues[1].lowercase()
-            val dlg = promptDialog
-            binding.root.postDelayed({
-                if (dlg?.isShowing == true) {
-                    dlg.dismiss()
-                    KolEngineHost.answerPrompt(if (kind == "confirm") (if (dflt.startsWith("y")) "y" else "n") else "")
-                }
-            }, secs * 1000)
-        }
+        val dlg = b.show()
+        com.example.kolmafiaandroid.ui.OpenDialogs.untrack(dlg) // KoLmafia waits on the answer
+        // answered elsewhere (a timeout, the relay browser, Stop): close the dialog too
+        p.whenClosed { runOnUiThread { if (dlg.isShowing) dlg.dismiss() } }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {

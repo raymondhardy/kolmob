@@ -3,6 +3,7 @@ package net.sourceforge.kolmafia;
 import java.util.ArrayList;
 import java.util.List;
 import net.java.dev.spellcast.utilities.LockableListModel;
+import net.sourceforge.kolmafia.session.UserPrompt;
 import net.sourceforge.kolmafia.ui.UserInterface;
 import net.sourceforge.kolmafia.utilities.HTMLListEntry;
 
@@ -11,8 +12,7 @@ import net.sourceforge.kolmafia.utilities.HTMLListEntry;
  *
  * <p>Work for the user interface thread (chat buffers, highlight refreshes) runs one task at a time on Kolmob's own
  * "kol-ui" thread, and the engine counts that thread as the user interface's: it then sends requests from another
- * thread instead of blocking it. Prompts use the console, which the app answers through KolStdin and
- * KoLmafiaCLI.promptHook.
+ * thread instead of blocking it. Questions (UserPrompt) go to the app, which shows them as dialogs.
  */
 public final class KolmobUserInterface implements UserInterface {
   public static final KolmobUserInterface INSTANCE = new KolmobUserInterface();
@@ -85,6 +85,22 @@ public final class KolmobUserInterface implements UserInterface {
     }
     synchronized (this) {
       this.contacts = new Contacts(this.contacts.version() + 1, title, List.copyOf(names), List.copyOf(inChat));
+    }
+  }
+
+  private volatile java.util.function.Consumer<UserPrompt<?>> promptListener;
+
+  public void setPromptListener(final java.util.function.Consumer<UserPrompt<?>> listener) {
+    this.promptListener = listener;
+  }
+
+  @Override
+  public <R> void showPrompt(final UserPrompt<R> prompt) {
+    var listener = this.promptListener;
+    if (listener == null) {
+      prompt.askOnConsole();
+    } else {
+      listener.accept(prompt);
     }
   }
 

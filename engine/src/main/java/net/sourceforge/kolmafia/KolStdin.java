@@ -6,9 +6,8 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 
 /**
- * Standard input for the headless core. There is no keyboard on a phone, so scripts that ask something
- * (user_confirm, user_prompt, ...) read their answer from here; the app feeds it from a dialog.
- * Reads block until a line is fed, which is what KoLmafia's command reader expects of a terminal.
+ * Standard input for the core. Questions go to the app as dialogs (KolmobUserInterface.showPrompt), so nothing
+ * is fed here today; reads block like a terminal nobody types into, instead of failing on a missing stdin.
  */
 final class KolStdin extends InputStream {
   static final KolStdin INSTANCE = new KolStdin();

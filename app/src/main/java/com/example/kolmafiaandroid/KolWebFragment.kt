@@ -41,10 +41,13 @@ class KolWebFragment : Fragment() {
     /** Slim HP / MP / fullness bar, shown only when the character pane is hidden ("Game only"). */
     private var statusBar: LinearLayout? = null
     private val vt = HashMap<String, TextView>()
+    private val vitalsHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val vitalsTick = object : Runnable {
         override fun run() {
+            // A tick can still be queued when the fragment leaves its activity
+            if (!isAdded) return
             if (vitalsWanted()) refreshVitals()
-            statusBar?.postDelayed(this, 4000)
+            vitalsHandler.postDelayed(this, 4000)
         }
     }
     /** Optional: on a choice page, take the option set in Choice adventures after a 2-second countdown (tap the banner to cancel). */
@@ -464,13 +467,13 @@ class KolWebFragment : Fragment() {
         super.onResume()
         backCallback.isEnabled = web?.canGoBack() == true
         updateStatusBar()
-        statusBar?.removeCallbacks(vitalsTick)
-        statusBar?.postDelayed(vitalsTick, 4000)
+        vitalsHandler.removeCallbacks(vitalsTick)
+        vitalsHandler.postDelayed(vitalsTick, 4000)
     }
 
     override fun onPause() {
         backCallback.isEnabled = false
-        statusBar?.removeCallbacks(vitalsTick)
+        vitalsHandler.removeCallbacks(vitalsTick)
         super.onPause()
     }
 
@@ -636,6 +639,7 @@ class KolWebFragment : Fragment() {
     }
 
     private fun applyPanes() {
+        if (!isAdded) return
         updateStatusBar()
         val i = panePref().getInt("web_panes", 0).coerceIn(0, paneCols.size - 1)
         web?.evaluateJavascript("(function(){try{var r=top.document.getElementById('rootset');if(r)r.cols='" + paneCols[i] + "';}catch(e){}})()", null)
@@ -760,7 +764,7 @@ class KolWebFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        statusBar?.removeCallbacks(vitalsTick)
+        vitalsHandler.removeCallbacks(vitalsTick)
         statusBar = null; vt.clear()
         overlay = null; overlayBody = null; webFrame = null; guideLoading = false
         web?.destroy()

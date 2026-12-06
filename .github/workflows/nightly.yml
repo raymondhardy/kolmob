@@ -61,7 +61,7 @@ jobs:
         run: tools/sync-upstream.sh "$RUNNER_TEMP/kolmafia"
 
       - name: Kolmob core tests
-        if: steps.upstream.outputs.skip != 'true'
+        if: steps.upstream.outputs.skip != 'true' && hashFiles('core-tests/src/test/**') != ''
         run: ./gradlew -PcoreTests :core-tests:test --stacktrace
 
       # Signed with the release key, so a nightly installs over a release and the next release over the nightly.

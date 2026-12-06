@@ -60,9 +60,15 @@ jobs:
         if: steps.upstream.outputs.skip != 'true'
         run: tools/sync-upstream.sh "$RUNNER_TEMP/kolmafia"
 
+      # The sync adds upstream test helpers to core-tests, so look for Kolmob's own (tracked) tests.
       - name: Kolmob core tests
-        if: steps.upstream.outputs.skip != 'true' && hashFiles('core-tests/src/test/**') != ''
-        run: ./gradlew -PcoreTests :core-tests:test --stacktrace
+        if: steps.upstream.outputs.skip != 'true'
+        run: |
+          if git ls-files --error-unmatch 'core-tests/src/test/*' >/dev/null 2>&1; then
+            ./gradlew -PcoreTests :core-tests:test --stacktrace
+          else
+            echo "This repo has no Kolmob core tests."
+          fi
 
       # Signed with the release key, so a nightly installs over a release and the next release over the nightly.
       - name: Release signing config

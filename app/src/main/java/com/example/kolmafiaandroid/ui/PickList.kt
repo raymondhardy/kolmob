@@ -118,6 +118,15 @@ fun Context.pickList(
         box.addView(sw, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(ctx, 16); gravity = Gravity.START })
     }
     val list = ListView(ctx).apply { this.adapter = adapter; divider = null }
+    // The sheet takes any downward drag as "close me", even one that starts on a scrolled list. A drag on a list that
+    // scrolls only scrolls it, also past the top; the title still drags the sheet closed.
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    list.setOnTouchListener { v, e ->
+        if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN && (v.canScrollVertically(-1) || v.canScrollVertically(1))) {
+            v.parent.requestDisallowInterceptTouchEvent(true)
+        }
+        false
+    }
     // landscape is short: the list may only take part of the height so the title and search stay on screen
     val landscape = ctx.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val listHeight = if (landscape) minOf(dp(ctx, 440), (ctx.resources.displayMetrics.heightPixels * 0.40f).toInt()) else dp(ctx, 440)

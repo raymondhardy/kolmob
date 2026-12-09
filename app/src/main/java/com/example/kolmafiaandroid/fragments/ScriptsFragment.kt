@@ -29,6 +29,7 @@ import com.example.kolmafiaandroid.KolEngineHost
 import com.example.kolmafiaandroid.R
 import com.example.kolmafiaandroid.ui.KC
 import com.example.kolmafiaandroid.ui.ScriptFiles
+import com.example.kolmafiaandroid.ui.SetVariables
 import com.example.kolmafiaandroid.ui.ScrollSafeDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,6 +65,9 @@ class ScriptsFragment : FullScreenDialog() {
     private val busy = mutableSetOf<String>()
     private var installing = false
     private var showProjects = false
+    private var showVariables = false
+    /** The Variables tab of the Console: this pane shows only the variables set with `set`. */
+    private val variablesTab get() = arguments?.getString("view") == "variables"
 
     private data class Project(
         val name: String, val isGit: Boolean, val branch: String, val commit: String, val revision: Int,
@@ -75,7 +79,7 @@ class ScriptsFragment : FullScreenDialog() {
         val dialog = super.onCreateDialog(savedInstanceState)
         // as a dialog, Back goes up a folder (or out of Projects) before it closes the manager
         dialog.setOnKeyListener { _, code, ev ->
-            if (code == android.view.KeyEvent.KEYCODE_BACK && ev.action == android.view.KeyEvent.ACTION_UP && (showProjects || (dir ?: scriptsDir) != scriptsDir)) { goUp(); true } else false
+            if (code == android.view.KeyEvent.KEYCODE_BACK && ev.action == android.view.KeyEvent.ACTION_UP && !variablesTab && (showProjects || (dir ?: scriptsDir) != scriptsDir)) { goUp(); true } else false
         }
         return dialog
     }
@@ -84,6 +88,7 @@ class ScriptsFragment : FullScreenDialog() {
         val ctx = requireContext()
         scriptsDir.mkdirs()
         dir = scriptsDir
+        showVariables = variablesTab
         val page = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(KC.page) }
 
         embedded = !showsDialog
@@ -107,8 +112,8 @@ class ScriptsFragment : FullScreenDialog() {
             if (embedded) setPadding(dp(8), 0, 0, 0)
         }
         head.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(headBtn("＋", 22f) { showAddMenu() })
-        head.addView(headBtn("⋮", 22f) { showMoreMenu() })
+        head.addView(headBtn("＋", 22f) { if (showVariables) variableDialog(null) else showAddMenu() })
+        if (!variablesTab) head.addView(headBtn("⋮", 22f) { showMoreMenu() })
         page.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (embedded) 48 else 56)))
 
         crumb = TextView(ctx).apply { textSize = 12f; setTextColor(KC.muted); setPadding(dp(16), dp(10), dp(16), dp(4)) }
@@ -166,16 +171,17 @@ class ScriptsFragment : FullScreenDialog() {
     private fun render() {
         val d = dir ?: scriptsDir
         val atRoot = d == scriptsDir
-        backCallback.isEnabled = !atRoot || showProjects
+        backCallback.isEnabled = !variablesTab && (!atRoot || showProjects)
         val rel = d.relativeTo(scriptsDir).path.replace(File.separatorChar, '/')
-        crumb.text = if (showProjects) "/Projects" else if (atRoot) "/" else "/$rel"
+        crumb.text = if (showProjects) "/Projects" else if (showVariables) "/Variables" else if (atRoot) "/" else "/$rel"
         // embedded under the Console | Scripts tabs there is nothing to go back to at the top level, and the path is the title
-        titleView.text = if (embedded) crumb.text else if (showProjects) "Projects" else if (atRoot) "Scripts" else d.name
-        backBtn.visibility = if (embedded && atRoot && !showProjects) View.GONE else View.VISIBLE
+        titleView.text = if (embedded) crumb.text else if (showProjects) "Projects" else if (showVariables) "Variables" else if (atRoot) "Scripts" else d.name
+        backBtn.visibility = if (variablesTab || (embedded && atRoot && !showProjects)) View.GONE else View.VISIBLE
         if (embedded && backBtn.visibility == View.GONE) titleView.setPadding(dp(16), 0, 0, 0) else if (embedded) titleView.setPadding(dp(8), 0, 0, 0)
         list.removeAllViews()
         val y = scroll.scrollY
 
+        if (showVariables) { renderVariables(); return }
         if (showProjects) {
             val projects = scanProjects()
             section("INSTALLED FROM GIT AND SVN", if (projects.size > 1) "Update all" else null) { updateAll(projects) }
@@ -315,6 +321,114 @@ class ScriptsFragment : FullScreenDialog() {
 
     // ---------------------------------------------------------------- menus, import
 
+    // ---------------------------------------------------------------- variables set with `set`
+
+    private val varUser get() = KolEngineHost.currentUser
+
+    private fun shown(v: String) = if (v.isEmpty()) "(empty)" else if (v.length > 80) v.take(80) + "…" else v
+
+    private fun renderVariables() {
+        section("SET WITH THE SET COMMAND", "＋ Add") { variableDialog(null) }
+        val entries = SetVariables.list(requireContext(), varUser)
+        if (entries.isEmpty()) {
+            list.addView(label("Nothing yet. Type set name=value in the Console, or tap ＋ Add.", 14f, KC.muted).apply { setPadding(dp(12), dp(16), dp(12), dp(16)) })
+        }
+        val fmt = DateFormat.getDateInstance(DateFormat.MEDIUM)
+        for (e in entries) {
+            val cur = SetVariables.current(e.name)
+            val live = cur?.optString("value")
+            val lines = mutableListOf("= ${shown(live ?: e.value)}")
+            if (live != null && live != e.value) lines += "You set ${shown(e.value)}; something has changed it since"
+            lines += (if (cur?.optBoolean("hasDefault") == true) "Default: ${shown(cur.optString("default"))}" else "No default (a script's own variable)") +
+                " · set " + fmt.format(Date(e.at))
+            row("=", KC.accent, e.name, lines.joinToString("\n"), true, { variableMenu(e) }, { variableMenu(e) })
+        }
+        renderFoundVariables(entries.map { it.name }.toSet())
+    }
+
+    private val openGroups = mutableSetOf<String>()
+
+    /**
+     * Stored settings KoLmafia has no default for, so you or a script set them, including ones set before this list
+     * existed. Grouped by prefix (auto_, …) because a script such as autoscend keeps hundreds of its own.
+     */
+    private fun renderFoundVariables(listed: Set<String>) {
+        val found = try {
+            val arr = JSONArray(net.sourceforge.kolmafia.KolEngine.customProperties())
+            (0 until arr.length()).map { arr.getJSONObject(it) }.map { it.getString("name") to it.getString("value") }.filter { it.first !in listed }
+        } catch (_: Exception) { emptyList() }
+        if (found.isEmpty()) return
+        section("FOUND IN YOUR SETTINGS")
+        list.addView(label("No KoLmafia default, so you or a script set these. Scripts keep their own state here too: only change what you know.", 12f, KC.muted).apply { setPadding(dp(12), 0, dp(12), dp(6)) })
+        fun prefix(n: String): String { val i = n.indexOf('_', 1); return if (i > 0) n.substring(0, i + 1) else "" }
+        val groups = found.groupBy { prefix(it.first) }.toSortedMap(compareBy({ it.isEmpty() }, { it.lowercase(Locale.ROOT) }))
+        for ((p, vars) in groups) {
+            val open = p.isEmpty() || vars.size < 3 || p in openGroups
+            if (p.isNotEmpty() && vars.size >= 3) {
+                row(if (open) "▾" else "▸", KC.accent, "$p…", "${vars.size} settings", true, {
+                    if (!openGroups.remove(p)) openGroups += p
+                    render()
+                })
+            }
+            if (!open) continue
+            for ((name, value) in vars) {
+                val e = SetVariables.Entry(name, value, 0L)
+                row("·", KC.muted, name, "= " + shown(value), false, { variableMenu(e) }, { variableMenu(e) })
+            }
+        }
+    }
+
+    private fun variableMenu(e: SetVariables.Entry) {
+        val cur = SetVariables.current(e.name)
+        val delete = if (cur?.optBoolean("hasDefault") == true) "Delete (back to the default, ${shown(cur.optString("default"))})"
+            else "Delete (remove the variable; it has no default)"
+        ScrollSafeDialogBuilder(requireContext()).setTitle(e.name)
+            .setItems(arrayOf("Modify", delete)) { _, which -> if (which == 0) variableDialog(e) else deleteVariable(e) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun setCommand(name: String, value: String) =
+        "set $name=" + if (value.contains(';') || value != value.trim()) "\"$value\"" else value
+
+    /** Puts the variable back to KoLmafia's default, or removes it when it has none, and stops listing it. */
+    private fun deleteVariable(e: SetVariables.Entry) {
+        val ctx = requireContext().applicationContext
+        val user = varUser
+        Thread({
+            try { net.sourceforge.kolmafia.KolEngine.resetProperty(e.name) } catch (_: Throwable) {}
+            SetVariables.forget(ctx, user, e.name)
+            activity?.runOnUiThread {
+                if (isAdded) render()
+                Toast.makeText(ctx, "${e.name} deleted", Toast.LENGTH_SHORT).show()
+            }
+        }, "kol-unset").start()
+    }
+
+    /** Adds a variable (e == null) or modifies one; either way it runs `set` and is listed. */
+    private fun variableDialog(e: SetVariables.Entry?) {
+        val ctx = requireContext()
+        val nameEdit = EditText(ctx).apply { hint = "name, e.g. auto_MLSafetyLimit"; setTextColor(KC.text); setHintTextColor(KC.hint); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS }
+        val valueEdit = EditText(ctx).apply { hint = "value"; setTextColor(KC.text); setHintTextColor(KC.hint); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS; setSelectAllOnFocus(true) }
+        if (e != null) valueEdit.setText(SetVariables.current(e.name)?.optString("value") ?: e.value)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+            if (e == null) addView(nameEdit)
+            addView(valueEdit)
+        }
+        ScrollSafeDialogBuilder(ctx).setTitle(e?.name ?: "Add a variable").setView(box)
+            .setPositiveButton(if (e == null) "Add" else "Save") { _, _ ->
+                val name = e?.name ?: nameEdit.text.toString().trim()
+                if (name.isEmpty() || name.contains('=') || name.contains(' ')) {
+                    Toast.makeText(ctx, "Enter a name without spaces or =", Toast.LENGTH_SHORT).show(); return@setPositiveButton
+                }
+                val cmd = setCommand(name, valueEdit.text.toString())
+                SetVariables.recordCommand(ctx, varUser, cmd)
+                KolEngineHost.execute(cmd) { activity?.runOnUiThread { if (isAdded) render() } }
+            }.setNegativeButton("Cancel", null).show()
+        if (e != null) valueEdit.requestFocus()
+    }
+
     private fun showAddMenu() {
         val items = arrayOf("New script", "New folder", "Import a script from a link", "Add a project from GitHub or SVN")
         ScrollSafeDialogBuilder(requireContext()).setTitle("Add")
@@ -327,7 +441,10 @@ class ScriptsFragment : FullScreenDialog() {
         val items = arrayOf(if (sortRecent) "Sort A–Z" else "Sort newest first", "Update all projects")
         ScrollSafeDialogBuilder(requireContext()).setTitle("Scripts")
             .setItems(items) { _, which ->
-                if (which == 0) { sortRecent = !sortRecent; render() } else updateAll(scanProjects())
+                when (which) {
+                    0 -> { sortRecent = !sortRecent; render() }
+                    else -> updateAll(scanProjects())
+                }
             }.setNegativeButton("Cancel", null).show()
     }
 
@@ -576,5 +693,10 @@ class ScriptsFragment : FullScreenDialog() {
                 if (isAdded) { render(); Toast.makeText(requireContext(), "Installed", Toast.LENGTH_SHORT).show() }
             }
         }
+    }
+
+    companion object {
+        /** The pane for the Console's Variables tab. */
+        fun variables() = ScriptsFragment().apply { arguments = Bundle().apply { putString("view", "variables") } }
     }
 }

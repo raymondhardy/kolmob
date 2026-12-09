@@ -402,6 +402,7 @@ class ConsoleFragment : Fragment() {
         val tabs = com.example.kolmafiaandroid.ui.iconTabs(ctx, listOf(
             R.drawable.nav_console to "Console",
             R.drawable.ic_s_folder to "Scripts",
+            R.drawable.ic_s_variables to "Variables",
         )) { showHubPane(it) }
         val host = android.widget.FrameLayout(ctx)
         hubTabs = tabs
@@ -425,7 +426,8 @@ class ConsoleFragment : Fragment() {
         } else {
             val holder = android.widget.FrameLayout(ctx).apply { id = scriptsHostId }
             host.addView(holder, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            childFragmentManager.beginTransaction().replace(scriptsHostId, ScriptsFragment(), "scripts").commitAllowingStateLoss()
+            val pane = if (index == 2) ScriptsFragment.variables() else ScriptsFragment()
+            childFragmentManager.beginTransaction().replace(scriptsHostId, pane, "scripts").commitAllowingStateLoss()
         }
     }
 
@@ -572,6 +574,7 @@ class ConsoleFragment : Fragment() {
         for (cmd in cmds) {
             addToHistory(cmd)
             addLine(android.text.TextUtils.htmlEncode("> $cmd"))
+            com.example.kolmafiaandroid.ui.SetVariables.recordCommand(requireContext(), KolEngineHost.currentUser, cmd)
             // a paused script holds the engine thread; typed commands go round it
             if (KolEngineHost.paused.value && KolEngineHost.running.value) KolEngineHost.executeAside(cmd)
             else KolEngineHost.execute(cmd)

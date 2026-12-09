@@ -2584,6 +2584,46 @@ public final class KolEngine {
     return sb.append('}').toString();
   }
 
+  /** One preference as JSON {value, default, hasDefault}; not synchronized, so the UI thread can call it. */
+  public static String property(String name) {
+    StringBuilder sb = new StringBuilder("{");
+    kv(sb, "value", net.sourceforge.kolmafia.preferences.Preferences.getString(name));
+    kv(sb, "default", net.sourceforge.kolmafia.preferences.Preferences.getDefault(name));
+    kv(sb, "hasDefault", net.sourceforge.kolmafia.preferences.Preferences.containsDefault(name));
+    return sb.append('}').toString();
+  }
+
+  /**
+   * This account's stored preferences that KoLmafia has no default for: set by the player or by a script, since
+   * KoLmafia only stores its own preferences. JSON [{name, value}], sorted by name.
+   */
+  public static String customProperties() {
+    StringBuilder sb = new StringBuilder("[");
+    try {
+      var values = net.sourceforge.kolmafia.preferences.Preferences.getMap(false, true);
+      for (var e : values.entrySet()) {
+        if (net.sourceforge.kolmafia.preferences.Preferences.containsDefault(e.getKey())) continue;
+        if (sb.length() > 1) sb.append(',');
+        sb.append('{');
+        kv(sb, "name", e.getKey());
+        kv(sb, "value", e.getValue());
+        sb.append('}');
+      }
+    } catch (Throwable t) {
+      // unreadable preferences: list nothing
+    }
+    return sb.append(']').toString();
+  }
+
+  /** Puts a preference back to KoLmafia's default, or removes it when it has none (a script's own variable). */
+  public static void resetProperty(String name) {
+    if (net.sourceforge.kolmafia.preferences.Preferences.containsDefault(name)) {
+      net.sourceforge.kolmafia.preferences.Preferences.resetToDefault(name);
+    } else {
+      net.sourceforge.kolmafia.preferences.Preferences.removeProperty(name, false);
+    }
+  }
+
   /** Preferences as JSON array: [{name,value,scope}]. Filter by name (case-insensitive). */
   public static synchronized String preferences(String filter) {
     StringBuilder sb = new StringBuilder("[");

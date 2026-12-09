@@ -235,6 +235,7 @@ class ConsoleFragment : Fragment() {
             setTextColor(0xFFE0E0E0.toInt())
             // selectable so a long press picks words or lines to copy; the ScrollView does the scrolling
             setTextIsSelectable(true)
+            movementMethod = com.example.kolmafiaandroid.ui.GameLinks.SelectableTaps
         }
         hold = com.example.kolmafiaandroid.ui.SelectionHold(output) { showHeldLines() }
         scroll = com.example.kolmafiaandroid.ui.FollowScrollView(ctx).apply {

@@ -644,22 +644,9 @@ class ChatFragment : FullScreenDialog() {
 
     /** Other links: KoL pages open in the Game tab, other websites in the browser. */
     private fun linkSpan(url: String): android.text.style.ClickableSpan? {
-        // KoL breaks up long chat words with invisible zero-width characters, links included
-        val uri = android.net.Uri.parse(url.replace(Regex("[\\u200B-\\u200D\\u2060\\uFEFF\\s]"), ""))
-        val host = uri.host?.lowercase()
-        // only the game itself opens in the Game tab; the wiki, forums and other kingdomofloathing.com sites are web pages
-        val kol = host == null || host == "kingdomofloathing.com" || host == "www.kingdomofloathing.com"
-        if (kol && uri.scheme != null && uri.scheme !in listOf("http", "https")) return null // javascript:, mailto: and the like
-        if (kol && uri.path.isNullOrBlank()) return null
+        if (!com.example.kolmafiaandroid.ui.GameLinks.canOpen(url)) return null
         return object : android.text.style.ClickableSpan() {
-            override fun onClick(widget: View) {
-                if (kol) {
-                    val path = uri.path!!.removePrefix("/") + (uri.encodedQuery?.let { "?$it" } ?: "")
-                    (activity as? com.example.kolmafiaandroid.MainActivity)?.openGamePage(path)
-                } else try {
-                    startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
-                } catch (_: Exception) {}
-            }
+            override fun onClick(widget: View) { com.example.kolmafiaandroid.ui.GameLinks.open(widget.context, url) }
         }
     }
 

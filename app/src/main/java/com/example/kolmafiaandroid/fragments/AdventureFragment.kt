@@ -214,6 +214,7 @@ class AdventureFragment : Fragment() {
             textSize = 12f
             setTextColor(KC.soft)
             setTextIsSelectable(true)
+            movementMethod = com.example.kolmafiaandroid.ui.GameLinks.SelectableTaps
         }
         logHold = com.example.kolmafiaandroid.ui.SelectionHold(log) { if (logStale) showLog() }
         logScroll = ScrollView(ctx).apply { addView(log) }

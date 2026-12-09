@@ -79,6 +79,7 @@ class ScriptRunSheet : DialogFragment() {
         root.addView(levelRow)
         log = TextView(ctx).apply {
             textSize = 12f; typeface = Typeface.MONOSPACE; setTextIsSelectable(true)
+            movementMethod = com.example.kolmafiaandroid.ui.GameLinks.SelectableTaps
             setText("", TextView.BufferType.EDITABLE)
         }
         hold = com.example.kolmafiaandroid.ui.SelectionHold(log) {

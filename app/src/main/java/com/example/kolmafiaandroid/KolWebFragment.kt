@@ -345,12 +345,23 @@ class KolWebFragment : Fragment() {
                         settings.domStorageEnabled = true
                         settings.useWideViewPort = false // lay the description out at the popup's width so it stays readable
                         settings.textZoom = web?.settings?.textZoom ?: 100
-                        webViewClient = WebViewClient()
                     }
                     val box = FrameLayout(c)
                     box.addView(pop, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.45).toInt()))
                     val d = com.example.kolmafiaandroid.ui.ScrollSafeDialogBuilder(c).setView(box).setPositiveButton("Close", null).create()
                     pop.webChromeClient = object : WebChromeClient() { override fun onCloseWindow(window: WebView) { d.dismiss() } }
+                    // a new-window link to another website (target=_blank) belongs in the browser, not in the description popup
+                    pop.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
+                            val host = request.url.host ?: return false
+                            if (host == "127.0.0.1" || host == "localhost" || host.endsWith("kingdomofloathing.com")) return false
+                            if (request.url.scheme in listOf("http", "https")) {
+                                try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, request.url)) } catch (_: Exception) {}
+                            }
+                            d.dismiss()
+                            return true
+                        }
+                    }
                     d.setOnDismissListener { pop.destroy() }
                     d.show()
                     (resultMsg.obj as WebView.WebViewTransport).webView = pop

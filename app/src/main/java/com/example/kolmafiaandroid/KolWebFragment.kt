@@ -306,6 +306,13 @@ class KolWebFragment : Fragment() {
             settings.setSupportZoom(true)
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
+            // Before v0.1.113 the relay garbled binary replies, and crimbo26.php marks its map chunks cacheable for
+            // good, so drop the cached copies once. Raise WEB_CACHE_GEN to clear the cache again after a future fix.
+            val prefs = ctx.getSharedPreferences("kolmob", Context.MODE_PRIVATE)
+            if (prefs.getInt("web_cache_gen", 0) < WEB_CACHE_GEN) {
+                clearCache(true)
+                prefs.edit().putInt("web_cache_gen", WEB_CACHE_GEN).apply()
+            }
             // KoL's drop-downs and multi-selects: Android's own popup is blank on some phones and ignores our nav bar,
             // so every <select> tap is handed to a native list dialog that sits above the navigation.
             addJavascriptInterface(object {
@@ -907,6 +914,8 @@ document.body.appendChild(b);})(__OPT__)"""
          * NOT squeezed: the viewport is widened to the page's natural width, so the WebView zooms the
          * whole page out to fit and pinch-zoom / panning keep working.
          */
+        private const val WEB_CACHE_GEN = 1
+
         const val PHONE_JS = """
 (function(){
   // chat is a fluid page: keep it at device width (readable text) instead of zooming out to a wide layout

@@ -43,6 +43,50 @@ PATCHES = [
   }
 
   public static final boolean isInstanceRunning() {'''),
+    # Kolmob: binary relay replies (crimbo26.php sends its labyrinth map as gzip in application/octet-stream) must reach
+    # the browser byte for byte. Copy of upstream PR #4032 (open 2026-12-15); delete these two once it is merged.
+    ('net/sourceforge/kolmafia/request/GenericRequest.java',
+     '''  private boolean retrieveServerReply(final InputStream istream) throws IOException {
+    if (this.shouldUpdateDebugLog()) {
+      RequestLogger.updateDebugLog("Retrieving server reply");
+    }
+
+    this.responseText = new String(ByteBufferUtilities.read(istream), StandardCharsets.UTF_8);
+''',
+     '''  protected boolean handleRawResponse(final byte[] body) {
+    return false;
+  }
+
+  private boolean retrieveServerReply(final InputStream istream) throws IOException {
+    if (this.shouldUpdateDebugLog()) {
+      RequestLogger.updateDebugLog("Retrieving server reply");
+    }
+
+    byte[] body = ByteBufferUtilities.read(istream);
+
+    if (this.handleRawResponse(body)) {
+      return true;
+    }
+
+    this.responseText = new String(body, StandardCharsets.UTF_8);
+'''),
+    ('net/sourceforge/kolmafia/request/RelayRequest.java',
+     '''  @Override
+  public void formatResponse() {''',
+     '''  @Override
+  protected boolean handleRawResponse(final byte[] body) {
+    var contentType = this.response.headers().firstValue("Content-Type").orElse("");
+    if (!contentType.startsWith("application/octet-stream")) {
+      return false;
+    }
+
+    this.rawByteBuffer = body;
+    this.responseText = "";
+    return true;
+  }
+
+  @Override
+  public void formatResponse() {'''),
 ]
 bad = 0
 for rel, old, new in PATCHES:

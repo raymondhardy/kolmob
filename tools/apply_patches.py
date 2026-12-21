@@ -43,50 +43,40 @@ PATCHES = [
   }
 
   public static final boolean isInstanceRunning() {'''),
-    # Kolmob: binary relay replies (crimbo26.php sends its labyrinth map as gzip in application/octet-stream) must reach
-    # the browser byte for byte. Copy of upstream PR #4032 (open 2026-12-15); delete these two once it is merged.
-    ('net/sourceforge/kolmafia/request/GenericRequest.java',
-     '''  private boolean retrieveServerReply(final InputStream istream) throws IOException {
-    if (this.shouldUpdateDebugLog()) {
-      RequestLogger.updateDebugLog("Retrieving server reply");
+    # Android has no java.lang.ScopedValue (Java 25), and every ASH script ran through it (crash on any ASH).
+    # A ThreadLocal set for the call and restored afterwards behaves the same here: nothing reads it from other threads.
+    ('net/sourceforge/kolmafia/textui/AshRuntime.java',
+     '''  private static final ScopedValue<Invocation> current = ScopedValue.newInstance();''',
+     '''  private static final class ScopedInvocation {
+    private final ThreadLocal<Invocation> value = new ThreadLocal<>();
+
+    boolean isBound() {
+      return value.get() != null;
     }
 
-    this.responseText = new String(ByteBufferUtilities.read(istream), StandardCharsets.UTF_8);
-''',
-     '''  protected boolean handleRawResponse(final byte[] body) {
-    return false;
+    Invocation get() {
+      return value.get();
+    }
+
+    <T> T call(Invocation v, java.util.concurrent.Callable<T> op) throws Exception {
+      Invocation previous = value.get();
+      value.set(v);
+      try {
+        return op.call();
+      } finally {
+        if (previous == null) value.remove();
+        else value.set(previous);
+      }
+    }
   }
 
-  private boolean retrieveServerReply(final InputStream istream) throws IOException {
-    if (this.shouldUpdateDebugLog()) {
-      RequestLogger.updateDebugLog("Retrieving server reply");
-    }
-
-    byte[] body = ByteBufferUtilities.read(istream);
-
-    if (this.handleRawResponse(body)) {
-      return true;
-    }
-
-    this.responseText = new String(body, StandardCharsets.UTF_8);
-'''),
-    ('net/sourceforge/kolmafia/request/RelayRequest.java',
-     '''  @Override
-  public void formatResponse() {''',
-     '''  @Override
-  protected boolean handleRawResponse(final byte[] body) {
-    var contentType = this.response.headers().firstValue("Content-Type").orElse("");
-    if (!contentType.startsWith("application/octet-stream")) {
-      return false;
-    }
-
-    this.rawByteBuffer = body;
-    this.responseText = "";
-    return true;
-  }
-
-  @Override
-  public void formatResponse() {'''),
+  private static final ScopedInvocation current = new ScopedInvocation(); // Kolmob: no ScopedValue on Android'''),
+    ('net/sourceforge/kolmafia/textui/AshRuntime.java',
+     '''      return ScopedValue.where(current, new Invocation())
+          .call(() -> executeScope(this.scope, functionName, parameters, executeTopLevel));''',
+     '''      return current.call(
+          new Invocation(),
+          () -> executeScope(this.scope, functionName, parameters, executeTopLevel));'''),
 ]
 bad = 0
 for rel, old, new in PATCHES:

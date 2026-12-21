@@ -68,11 +68,21 @@
     for (Path x : all) Files.delete(x);
   }
 
-  private static void downloadAndExtract(String owner, String repo, String branch, Path dest)
+  /**
+   * The archive to download: the commit that was just looked up, so the files match the commit recorded for the
+   * project. A branch archive can be an older copy for a few minutes after a push (seen: a project recorded as the new
+   * commit but given the old files); only when the commit lookup failed is the branch used.
+   */
+  private static String archiveRef(JSONObject commit, String branch) {
+    String sha = commit == null ? null : commit.getString("sha");
+    return sha != null && sha.matches("[0-9a-f]{40}") ? sha : "refs/heads/" + branch;
+  }
+
+  private static void downloadAndExtract(String owner, String repo, String ref, Path dest)
       throws IOException {
     Path tmp = Files.createTempFile("kolmob-git", ".zip");
     try {
-      String url = "https://codeload.github.com/" + owner + "/" + repo + "/zip/refs/heads/" + branch;
+      String url = "https://codeload.github.com/" + owner + "/" + repo + "/zip/" + ref;
       try (var in = openUrl(url).getInputStream()) {
         Files.copy(in, tmp, REPLACE_EXISTING);
       }
@@ -189,7 +199,7 @@
       String useBranch = resolveBranch(apiBase, branch);
       KoLmafia.updateDisplay("Downloading " + gh[0] + "/" + gh[1] + " (" + useBranch + ")...");
       JSONObject commit = latestCommit(apiBase, useBranch);
-      downloadAndExtract(gh[0], gh[1], useBranch, projectPath);
+      downloadAndExtract(gh[0], gh[1], archiveRef(commit, useBranch), projectPath);
       writeMeta(projectPath, "https://github.com/" + gh[0] + "/" + gh[1], useBranch, commit);
       invalidateProjectsSyncPaths();
       if (!sync(projectPath)) return false;
@@ -253,7 +263,7 @@
       Set<Path> before = syncedFiles(getRoot(projectPath));
       Path staging = KoLConstants.GIT_LOCATION.toPath().resolve(folder + ".updating");
       deleteTree(staging);
-      downloadAndExtract(gh[0], gh[1], branch, staging);
+      downloadAndExtract(gh[0], gh[1], archiveRef(commit, branch), staging);
       deleteTree(projectPath);
       Files.move(staging, projectPath);
       writeMeta(projectPath, url, branch, commit);

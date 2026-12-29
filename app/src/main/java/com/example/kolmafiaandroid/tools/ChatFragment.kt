@@ -404,7 +404,7 @@ class ChatFragment : FullScreenDialog() {
         KolEngineHost.chatText(key, maxOf(0, len - 900)) { json ->
             val raw = try { JSONObject(json).optString("html") } catch (_: Exception) { "" }
             val html = raw.substringAfter("<body>", raw).substringBeforeLast("</body>")
-            val lines = html.split(Regex("(?i)<br\\s*/?>")).map { Html.fromHtml(it, Html.FROM_HTML_MODE_COMPACT).toString().trim() }.filter { it.isNotEmpty() }
+            val lines = com.example.kolmafiaandroid.dropStyleBlocks(html).split(Regex("(?i)<br\\s*/?>")).map { Html.fromHtml(it, Html.FROM_HTML_MODE_COMPACT).toString().trim() }.filter { it.isNotEmpty() }
             ui { snippets[key] = lines.lastOrNull() ?: ""; if (selected == null) renderList() }
         }
     }
@@ -560,7 +560,7 @@ class ChatFragment : FullScreenDialog() {
     private fun renderBubbles(key: String, body: String) {
         convoBox.removeAllViews()
         val ctx = requireContext()
-        val lines = body.split(Regex("(?i)<br\\s*/?>")).filter { it.isNotBlank() }.takeLast(300)
+        val lines = com.example.kolmafiaandroid.dropStyleBlocks(body).split(Regex("(?i)<br\\s*/?>")).filter { it.isNotBlank() }.takeLast(300)
         if (lines.isEmpty()) {
             convoBox.addView(TextView(ctx).apply { text = "No messages yet in ${label(key)}."; setTextColor(muted); textSize = 14f; gravity = Gravity.CENTER; setPadding(0, dp(24), 0, 0) })
             return

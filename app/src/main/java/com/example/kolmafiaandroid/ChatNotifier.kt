@@ -13,6 +13,13 @@ import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 
 /**
+ * Removes <style> and <script> blocks. Some chat names now come with an inline <style> (CSS animations), and
+ * Html.fromHtml drops the tag but keeps its text, so the CSS showed up in the message.
+ */
+internal fun dropStyleBlocks(html: String): String =
+    html.replace(Regex("(?is)<(style|script)\\b[^>]*>.*?</\\1\\s*>"), "")
+
+/**
  * Background chat alerts. While you are logged in it watches KoLmafia's chat buffers (the same ones the chat
  * screen shows) and posts an Android notification for new messages you asked to hear about: whispers (DMs),
  * mentions of your name, and/or chosen channels. A foreground service keeps the process alive in the background.
@@ -232,7 +239,7 @@ object ChatNotifier {
             else -> body.takeLast(maxOf(200, body.length - prev.length)) // buffer was trimmed
         }
         val me = KolEngineHost.currentUser
-        val lines = Html.fromHtml(fresh, Html.FROM_HTML_MODE_COMPACT).toString().lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val lines = Html.fromHtml(dropStyleBlocks(fresh), Html.FROM_HTML_MODE_COMPACT).toString().lines().map { it.trim() }.filter { it.isNotEmpty() }
         val worth = lines.filter { line ->
             if (me.isNotEmpty() && Regex("^\\[[^]]*]\\s*" + Regex.escape(me) + ":").containsMatchIn(line)) return@filter false // my own message
             if (key.startsWith("/")) {

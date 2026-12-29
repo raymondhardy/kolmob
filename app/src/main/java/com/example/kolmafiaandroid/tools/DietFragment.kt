@@ -152,8 +152,6 @@ class DietFragment : Fragment() {
         val live = !o.optBoolean("simulated")
         val dp = ctx.resources.displayMetrics.density
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), 0) }
-        // KoLmafia item names keep HTML entities (bu&ntilde;uelos Jaliscos): show them decoded
-        col.addView(TextView(ctx).apply { text = StringUtilities.getEntityDecode(sb.toString()); textSize = 14f })
         lateinit var dlg: androidx.appcompat.app.AlertDialog
         fun btn(text: String, run: List<String>) {
             col.addView(android.widget.Button(ctx).apply {
@@ -177,13 +175,19 @@ class DietFragment : Fragment() {
             next("food", "eat")?.let { btn("Eat next: ${it.first}", it.second) }
             next("spleen", "chew")?.let { btn("Chew next: ${it.first}", it.second) }
             next("booze", "drink")?.let { btn("Drink next: ${it.first}", it.second) }
-            val foodSpleen = steps.filter { it.group == "food" || it.group == "spleen" }.flatMap { it.commands }
-            if (foodSpleen.isNotEmpty()) btn("Run all food & spleen", foodSpleen)
-            val boozeAll = steps.filter { it.group == "booze" }.flatMap { it.commands }
-            if (boozeAll.isNotEmpty()) btn("Drink all booze (up to the liver limit)", boozeAll)
+            fun all(group: String) = steps.filter { it.group == group }.flatMap { it.commands }
+            all("food").takeIf { it.isNotEmpty() }?.let { btn("Eat all planned food", it) }
+            all("spleen").takeIf { it.isNotEmpty() }?.let { btn("Chew all planned spleen", it) }
+            all("booze").takeIf { it.isNotEmpty() }?.let { btn("Drink all planned booze (up to the liver limit)", it) }
             steps.firstOrNull { it.group == "night" }?.let { btn("Overdrink: ${it.label} (ends the day)", it.commands) }
         }
         col.addView(android.widget.Button(ctx).apply { text = "Change options"; setOnClickListener { dlg.dismiss(); showOptions() } })
+        // The details go under the buttons so the actions are on screen without scrolling. KoLmafia item names keep
+        // HTML entities (bu&ntilde;uelos Jaliscos): show them decoded.
+        col.addView(TextView(ctx).apply {
+            text = StringUtilities.getEntityDecode(sb.toString().trimStart()); textSize = 14f
+            setPadding(0, (12 * dp).toInt(), 0, (8 * dp).toInt())
+        })
         dlg = com.example.kolmafiaandroid.ui.ScrollSafeDialogBuilder(ctx).setTitle("Diet plan").setView(ScrollView(ctx).apply { addView(col) })
             .setNegativeButton("Close", null).create()
         dlg.show()

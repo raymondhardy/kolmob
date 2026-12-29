@@ -224,6 +224,43 @@
     return rel;
   }
 
+  /**
+   * Upstream's fetch only refreshes the local repository's view of the remote. Projects here are archives with no
+   * repository, so this looks up the branch's latest commit and says whether an update is waiting; no files change.
+   */
+  public static boolean fetch(String project) {
+    var folderOpt = getRequiredProject(project);
+    if (folderOpt.isEmpty()) {
+      KoLmafia.updateDisplay(MafiaState.ERROR, "Cannot find unique match for " + project);
+      return false;
+    }
+    var folder = folderOpt.get();
+    var meta = readMeta(KoLConstants.GIT_LOCATION.toPath().resolve(folder));
+    if (meta.isEmpty()) {
+      KoLmafia.updateDisplay(
+          MafiaState.ERROR, "Project " + folder + " has no Kolmob metadata; delete and re-install it");
+      return false;
+    }
+    String[] gh = parseGithub(meta.get().getString("url"));
+    if (gh == null) {
+      KoLmafia.updateDisplay(MafiaState.ERROR, "Failed to fetch project " + folder + ": not a GitHub project");
+      return false;
+    }
+    RequestLogger.printLine("Fetching project " + folder);
+    JSONObject commit =
+        latestCommit("https://api.github.com/repos/" + gh[0] + "/" + gh[1], meta.get().getString("branch"));
+    String latest = commit == null ? null : commit.getString("sha");
+    if (latest == null) {
+      KoLmafia.updateDisplay(MafiaState.ERROR, "Failed to fetch project " + folder + ": GitHub did not answer");
+      return false;
+    }
+    RequestLogger.printLine(
+        latest.equals(meta.get().getString("commit"))
+            ? "Project " + folder + " is up to date"
+            : "Project " + folder + " has an update; run git update " + folder);
+    return true;
+  }
+
   /** Update a project to the latest commit of its branch, replacing, adding and deleting files. */
   public static boolean update(String project) {
     var folderOpt = getRequiredProject(project);

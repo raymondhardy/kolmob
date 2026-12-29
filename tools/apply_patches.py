@@ -43,40 +43,6 @@ PATCHES = [
   }
 
   public static final boolean isInstanceRunning() {'''),
-    # Android has no java.lang.ScopedValue (Java 25), and every ASH script ran through it (crash on any ASH).
-    # A ThreadLocal set for the call and restored afterwards behaves the same here: nothing reads it from other threads.
-    ('net/sourceforge/kolmafia/textui/AshRuntime.java',
-     '''  private static final ScopedValue<Invocation> current = ScopedValue.newInstance();''',
-     '''  private static final class ScopedInvocation {
-    private final ThreadLocal<Invocation> value = new ThreadLocal<>();
-
-    boolean isBound() {
-      return value.get() != null;
-    }
-
-    Invocation get() {
-      return value.get();
-    }
-
-    <T> T call(Invocation v, java.util.concurrent.Callable<T> op) throws Exception {
-      Invocation previous = value.get();
-      value.set(v);
-      try {
-        return op.call();
-      } finally {
-        if (previous == null) value.remove();
-        else value.set(previous);
-      }
-    }
-  }
-
-  private static final ScopedInvocation current = new ScopedInvocation(); // Kolmob: no ScopedValue on Android'''),
-    ('net/sourceforge/kolmafia/textui/AshRuntime.java',
-     '''      return ScopedValue.where(current, new Invocation())
-          .call(() -> executeScope(this.scope, functionName, parameters, executeTopLevel));''',
-     '''      return current.call(
-          new Invocation(),
-          () -> executeScope(this.scope, functionName, parameters, executeTopLevel));'''),
 ]
 bad = 0
 for rel, old, new in PATCHES:
@@ -88,4 +54,21 @@ for rel, old, new in PATCHES:
         print('PATCH FAILED (upstream changed?):', rel); bad += 1; continue
     open(p, 'w', encoding='utf-8').write(s.replace(old, new, 1))
     print('patched', rel)
+# Android has no java.lang.ScopedValue (Java 25); upstream uses it to scope ASH and JavaScript abort state, so
+# without this every script crashed the app. Import Kolmob's stand-in wherever it is used: an explicit import wins
+# over java.lang.
+import re
+SV_IMPORT = 'import net.sourceforge.kolmafia.kolmob.ScopedValue;'
+for dirpath, _, files in os.walk(ROOT):
+    for f in files:
+        if not f.endswith('.java'): continue
+        p = os.path.join(dirpath, f)
+        s = open(p, encoding='utf-8').read()
+        if not re.search(r'\bScopedValue\b', s) or SV_IMPORT in s or 'package net.sourceforge.kolmafia.kolmob;' in s:
+            continue
+        m = re.search(r'^package [^;]+;\n', s, flags=re.M)
+        if not m:
+            print('PATCH FAILED (no package line):', p); bad += 1; continue
+        open(p, 'w', encoding='utf-8').write(s[:m.end()] + '\n' + SV_IMPORT + '\n' + s[m.end():])
+        print('ScopedValue stand-in imported in', os.path.relpath(p, ROOT))
 sys.exit(1 if bad else 0)
